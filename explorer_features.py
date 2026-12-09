@@ -24,10 +24,16 @@ LAYERS
                          score) on the main candidate table, plus the DepMap
                          panel in the protein detail modal, plus the matching
                          CSV columns.
+  3  DISEASE_LAYER v1 -- "Disease" column (UniProt/OMIM causal mutations,
+                         ClinVar P/LP, Open Targets genetic association), a
+                         "disease-causing mutations only" filter, and the
+                         disease panel in the protein detail modal. Reads its
+                         payload from data/disease_payload.json.
 """
 import argparse
 import datetime as _dt
 import os
+import re
 import shutil
 import sys
 
@@ -442,9 +448,212 @@ def layer_depm(p):
     )
 
 
+
+
+# ===========================================================================
+# LAYER 3 -- human disease
+# ===========================================================================
+DISEASE_MARKER = "DISEASE_LAYER v1"
+
+DISEASE_TITLE = (
+    "Human disease link. Dark red = curated Mendelian disease-causing point mutations "
+    "(UniProt/OMIM); red = disease gene without curated point variants; amber = ClinVar "
+    "pathogenic/likely-pathogenic; grey = genetic association only. &#8224; = at least one "
+    "disease mutation falls inside a domain this pipeline called degenerate."
+)
+
+# The payload is a data file rather than a literal here: at ~0.9 MB it would
+# treble the size of this script. Built by build_disease_layer.py.
+DISEASE_DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "data", "disease_payload.json")
+
+DISEASE_JS = r"""
+<script>
+/* ==================== DISEASE_LAYER v1 -- human disease evidence ==========
+   UniProt/OMIM curated disease involvement and disease-causing point variants,
+   ClinVar pathogenic / likely-pathogenic counts (single-gene records only) and
+   Open Targets genetic association, for all 2670 scored proteins.
+
+   Loaded before the block that defines render(), because render() runs at load
+   time in that block and function declarations do not hoist across script
+   boundaries. */
+var dzonly=false;
+const DISEASE=__PAYLOAD__;
+const DZ_STYLE={1:['#fee2e2','#991b1b'],2:['#fef2f2','#b91c1c'],3:['#fef3c7','#92400e'],4:['#fffbeb','#b45309'],5:['#f3f4f6','#6b7280']};
+const DZ_LABEL={1:'Causal mutations',2:'Disease gene',3:'ClinVar P/LP',4:'ClinVar P/LP 1\u2605',5:'Association only'};
+function dzCell(x){const d=DISEASE[x.target_acc];
+ if(!d||d.c===6)return '<span class=mut>\u2014</span>';
+ const s=DZ_STYLE[d.c],n=(d.c===1?d.nv:(d.c===3||d.c===4)?d.p:null);
+ const dag=d.ndeg?' <b title="at least one disease mutation lies inside a domain this pipeline called degenerate">\u2020</b>':'';
+ return '<span class=badge style="background:'+s[0]+';color:'+s[1]+'">'+DZ_LABEL[d.c]+(n?' '+n:'')+'</span>'+dag;}
+function _pm(r){if(!r)return '';return r.split(';').filter(Boolean).map(p=>'<a href="https://pubmed.ncbi.nlm.nih.gov/'+p+'/" target=_blank>'+p+'</a>').join(' ');}
+function disPanel(a){const d=DISEASE[a];if(!d)return "";
+ if(d.c===6&&!d.on)return '<div class=sec><h3>Human disease</h3><div class=mut>No curated disease involvement (UniProt/OMIM), no ClinVar pathogenic or likely-pathogenic variant, and no genetic association recorded. Absence of a record is not evidence the gene is dispensable \u2014 it often means nobody has looked.</div></div>';
+ let h='<div class=sec><h3>Human disease <span style="text-transform:none;font-weight:400">(UniProt/OMIM curation \u00b7 ClinVar '+
+   'single-gene records \u00b7 Open Targets genetic association)</span></h3><table class=rvref>';
+ if(d.d)   h+='<tr><td style="width:34%"><b>Mendelian disease involvement</b></td><td>'+d.d+'</td></tr>';
+ if(d.nt)  h+='<tr><td><b>Curator note</b></td><td class=mut>'+d.nt+'</td></tr>';
+ if(d.mim) h+='<tr><td>OMIM phenotype MIM</td><td>'+d.mim.split(';').map(m=>'<a href="https://omim.org/entry/'+m+'" target=_blank>'+m+'</a>').join(' \u00b7 ')+'</td></tr>';
+ if(d.nv)  h+='<tr><td><b>Curated disease-causing variants</b></td><td><b>'+d.nv+'</b>'+
+     (d.ndeg?' \u2014 <b style="color:#991b1b">'+d.ndeg+' inside a domain called degenerate</b>':'')+
+     (d.nst?' \u00b7 '+d.nst+' at a UniProt-annotated active/binding-site residue':'')+'</td></tr>';
+ if(d.p)   h+='<tr><td>ClinVar pathogenic / likely pathogenic</td><td>'+d.p+' total \u00b7 '+(d.p2||0)+
+     ' with \u22652-star review \u00b7 '+(d.pm||0)+' missense \u00b7 '+(d.pl||0)+' truncating'+
+     (d.vu?' <span class=mut>('+d.vu+' VUS)</span>':'')+'</td></tr>';
+ if(d.ph)  h+='<tr><td>ClinVar phenotypes</td><td class=mut>'+d.ph+'</td></tr>';
+ if(d.on)  h+='<tr><td>Open Targets</td><td>'+d.on+' associated diseases \u00b7 strongest genetic association: <b>'+
+     (d.od||'\u2014')+'</b> ('+(d.og!==undefined?d.og.toFixed(2):'\u2014')+')</td></tr>';
+ h+='</table>';
+ if(d.v&&d.v.length){
+  h+='<div style="margin-top:10px"><b style="font-size:11.5px">Curated disease-causing variants</b>'+
+     (d.nv>d.v.length?' <span class=mut style="font-size:11px">(showing '+d.v.length+' of '+d.nv+'; degenerate-domain and site-residue hits first)</span>':'')+
+     '</div><table class=rvref><tr><td><b>Variant</b></td><td><b>Disease</b></td><td><b>Location</b></td><td><b>Refs</b></td></tr>';
+  for(const v of d.v){
+   const loc=(v.dg?'<b style="color:#991b1b">degenerate domain</b>':'')+(v.dg&&v.st?' \u00b7 ':'')+
+             (v.st?'<b>annotated active/binding site</b>':'')||'<span class=mut>elsewhere in protein</span>';
+   h+='<tr><td><b>'+(v.o||'?')+v.p+(v.a||'?')+'</b></td><td>'+(v.ac||'\u2014')+'</td><td>'+loc+'</td><td class=mut>'+_pm(v.r)+'</td></tr>';}
+  h+='</table>';}
+ h+='<div class=mut style="font-size:11px;margin-top:6px">A disease mutation inside a domain this pipeline called '+
+    'degenerate (\u2020) says the vestigial site still matters to the organism; it does not by itself say the protein is catalytic. '+
+    'ClinVar counts exclude multi-gene (CNV-style) records, which otherwise attribute large deletions to every gene they span.</div></div>';
+ return h;}
+</script>
+"""
+
+
+def _real_script_spans(html):
+    """Script blocks as a browser sees them.
+
+    Inside a script body the next ``</script>`` always closes it, so a literal
+    ``<script`` in a string or a comment is text, not a tag. LAYER 2's own
+    comment contains exactly such a literal, and anchoring on a naive
+    rfind("<script") splits that comment and breaks the block.
+    """
+    spans, i = [], 0
+    while True:
+        m = re.compile(r"<script\b", re.I).search(html, i)
+        if not m:
+            break
+        gt = html.find(">", m.end())
+        if gt < 0:
+            break
+        close = html.find("</script>", gt + 1)
+        if close < 0:
+            break
+        spans.append((m.start(), gt + 1, close))
+        i = close + len("</script>")
+    return spans
+
+
+def layer_disease(p):
+    """Disease column on the candidate table, filter toggle, and detail panel."""
+    if not os.path.exists(DISEASE_DATA):
+        raise AssertionError(
+            f"disease/payload: {DISEASE_DATA} not found. "
+            "Run build_disease_layer.py first, or restore data/disease_payload.json."
+        )
+    with open(DISEASE_DATA, encoding="utf-8") as fh:
+        payload = fh.read().strip()
+
+    # --- header cell, after "Review" so the two evidence verdicts sit together
+    p.sub1(
+        '>Review</th><th data-k="uniprot_pseudo_annotation">UniProt</th>',
+        '>Review</th><th data-k="dz_sort" title="' + DISEASE_TITLE + '">Disease</th>'
+        '<th data-k="uniprot_pseudo_annotation">UniProt</th>',
+        "disease/header",
+    )
+    # --- body cell
+    p.sub1(
+        "<td>${rvCell(x)}</td>\n <td>${x.uniprot_pseudo_annotation",
+        "<td>${rvCell(x)}</td>\n <td>${dzCell(x)}</td>\n <td>${x.uniprot_pseudo_annotation",
+        "disease/body-cell",
+    )
+    # --- table now has 14 columns
+    p.sub1(
+        "'<tr><td colspan=13 class=empty>No matches.</td></tr>'",
+        "'<tr><td colspan=14 class=empty>No matches.</td></tr>'",
+        "disease/colspan-empty",
+    )
+    p.sub1(
+        '<tr><td colspan=13 class=mut style="padding:14px">',
+        '<tr><td colspan=14 class=mut style="padding:14px">',
+        "disease/colspan-overflow",
+    )
+    # --- sort key, as its own pass so it does not depend on whatever else the
+    #     render prologue happens to compute
+    p.sub1(
+        " let r=ROWS.filter(x=>matches(x));",
+        " ROWS.forEach(x=>{const _dz=DISEASE[x.target_acc];"
+        "x.dz_sort=_dz?(7-_dz.c)+(_dz.ndeg?0.5:0):0});\n"
+        " let r=ROWS.filter(x=>matches(x));",
+        "disease/sort-key",
+    )
+    # --- register as numeric. Unlike dm_sort, absent data is a real zero here
+    #     ("no disease record"), not "outside the scored set", so the default
+    #     numeric rule needs no override.
+    p.sub1(
+        "'lit_score','metabolite_relevance','mr_rank','rv_sort','dm_sort'].includes(sortK);",
+        "'lit_score','metabolite_relevance','mr_rank','rv_sort','dm_sort','dz_sort'].includes(sortK);",
+        "disease/numeric-sort",
+    )
+    p.sub1(
+        "'lit_score','metabolite_relevance','rv_sort','dm_sort'].includes(k))",
+        "'lit_score','metabolite_relevance','rv_sort','dm_sort','dz_sort'].includes(k))",
+        "disease/sort-direction",
+    )
+    # --- filter: "disease-causing mutations only"
+    p.sub1(
+        '<label class="toggle" style="margin-left:14px"><input type="checkbox" id="revfp">'
+        ' literature-refuted (active enzymes)</label>',
+        '<label class="toggle" style="margin-left:14px"><input type="checkbox" id="revfp">'
+        ' literature-refuted (active enzymes)</label>'
+        '<label class="toggle" style="margin-left:14px"><input type="checkbox" id="dzonly">'
+        ' disease-causing mutations only</label>',
+        "disease/checkbox",
+    )
+    p.sub1(
+        " if(sensoronly&&!(x.override_pos&&(x.metabolite_relevance||0)>=0.2))return false;",
+        " if(dzonly){const _dzf=DISEASE[x.target_acc];if(!_dzf||!_dzf.dm)return false}\n"
+        " if(sensoronly&&!(x.override_pos&&(x.metabolite_relevance||0)>=0.2))return false;",
+        "disease/filter",
+    )
+    anchor = ("const _so=document.getElementById('sensoronly');if(_so)_so.onchange=e=>"
+              "{sensoronly=e.target.checked;if(sensoronly){sortK='metabolite_relevance';"
+              "sortAsc=false}render()};")
+    p.sub1(
+        anchor,
+        anchor + " const _dzc=document.getElementById('dzonly');if(_dzc)_dzc.onchange=e=>"
+                 "{dzonly=e.target.checked;if(dzonly){sortK='dz_sort';sortAsc=false}render()};",
+        "disease/toggle-wiring",
+    )
+    # --- detail modal panel
+    p.sub1(
+        "${novPanel(a)}${depPanel(a)}",
+        "${novPanel(a)}${depPanel(a)}${disPanel(a)}",
+        "disease/detail-panel",
+    )
+    # --- keep the synthetic sort key out of the "all fields" CSV export, the
+    #     way LAYER 1 already excludes rv_sort and dm_sort
+    p.sub1(
+        "const bad=new Set(['rv_sort','dm_sort']),keys=new Set();",
+        "const bad=new Set(['rv_sort','dm_sort','dz_sort']),keys=new Set();",
+        "disease/export-exclude",
+    )
+    # --- payload + renderers, inserted before the block that defines render()
+    idx = p.text.find("function matches(")
+    if idx < 0:
+        raise AssertionError("disease/payload: could not locate matches() to anchor the script")
+    insert_at = max(s for s, _, _ in _real_script_spans(p.text) if s < idx)
+    p.text = (p.text[:insert_at]
+              + DISEASE_JS.replace("__PAYLOAD__", payload)
+              + "\n" + p.text[insert_at:])
+    p.log.append("disease/payload")
+
+
 LAYERS = [
     (1, EXPORT_MARKER, "CSV export buttons (candidate / literature / benchmark tables)", layer_export),
     (2, DEPM_MARKER, "Metabolic-coessentiality column on the main candidate table", layer_depm),
+    (3, DISEASE_MARKER, "Human-disease column, filter and detail panel", layer_disease),
 ]
 
 
