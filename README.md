@@ -31,7 +31,7 @@ The explorer scores **2,670 human proteins across 919 catalytic families** and r
 4. **Domain architecture** (Pfam/InterPro) — only whole-protein pseudoenzymes are called.
 5. **Extended catalytic templates** from UniProt active-site annotations.
 6. **Metabolite-relevance** = pocket-retention × structural confidence — compound-agnostic (a metal or nucleotide sensor scores like an NAD sensor).
-7. **Experimental cofactor binding** — PISA & PELSA proteome-wide screens; concordance with the predicted cofactor (this is how AHCYL1/NAD was confirmed).
+7. **Experimental cofactor binding** — PISA & PELSA proteome-wide screens; concordance with the predicted cofactor.
 8. **Population constraint** — gene-level gnomAD v4 (LOEUF, pLI, missense o/e) as context.
 9. **Functional genomics** — DepMap co-essentiality.
 10. **Literature validation** — PubMed + UniProt screen.
