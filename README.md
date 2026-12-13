@@ -1,6 +1,6 @@
 # Human PseudoenzymeDB Explorer
 
-A self-contained, interactive explorer for **catalytically dead pseudoenzymes that retain a small-molecule pocket** — the IRBIT / AHCYL1 "metabolite-sensor" pattern (a dead enzyme that still binds its cofactor).
+A self-contained, interactive explorer for **catalytically dead pseudoenzymes that retain a small-molecule pocket**.
 
 **Live tool:** https://15ayushdm.github.io/pseudoenzyme-db/
 
